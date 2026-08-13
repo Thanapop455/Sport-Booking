@@ -1,0 +1,430 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../generated/prisma"
+  runtime      = "nodejs"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider     = "mysql"
+  relationMode = "foreignKeys"
+}
+
+enum UserRole {
+  CUSTOMER
+  STAFF
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum BranchStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum CourtStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+}
+
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  CHECKED_IN
+  COMPLETED
+  CANCEL_PENDING_REFUND
+  CANCELLED
+  EXPIRED
+  NO_SHOW
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  REFUND_PENDING
+  PARTIALLY_REFUNDED
+  REFUNDED
+  FAILED
+  CANCELLED
+}
+
+enum RefundStatus {
+  REQUESTED
+  PROCESSING
+  SUCCESS
+  FAILED
+  REJECTED
+}
+
+enum RefundReasonCode {
+  CUSTOMER_CANCELLED_BEFORE_24H
+  COURT_UNAVAILABLE
+  BRANCH_CLOSED
+  WEATHER_CONDITION
+  DUPLICATE_PAYMENT
+  PAYMENT_CAPTURED_AFTER_EXPIRATION
+  SYSTEM_ERROR
+  ADMIN_EXCEPTION
+}
+
+enum ReviewStatus {
+  VISIBLE
+  HIDDEN
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  LINE
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+model User {
+  id           String     @id @default(cuid()) @db.VarChar(191)
+  email        String     @unique @db.VarChar(191)
+  passwordHash String     @db.VarChar(255)
+  firstName    String     @db.VarChar(100)
+  lastName     String     @db.VarChar(100)
+  phone        String?    @unique @db.VarChar(30)
+  role         UserRole   @default(CUSTOMER)
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now()) @db.DateTime(3)
+  updatedAt    DateTime   @updatedAt @db.DateTime(3)
+
+  staffBranches            StaffBranch[]             @relation("StaffBranchStaff")
+  bookings                 Booking[]                 @relation("CustomerBookings")
+  checkIns                 Booking[]                 @relation("BookingCheckInStaff")
+  bookingStatusChanges     BookingStatusHistory[]    @relation("BookingStatusChangedBy")
+  branchUnavailablePeriods BranchUnavailablePeriod[] @relation("BranchUnavailableCreatedBy")
+  courtUnavailablePeriods  CourtUnavailablePeriod[]  @relation("CourtUnavailableCreatedBy")
+  refundRequests           Refund[]                  @relation("RefundRequestedBy")
+  refundApprovals          Refund[]                  @relation("RefundApprovedBy")
+  reviewModerations        Review[]                  @relation("ReviewModerator")
+  notifications            Notification[]
+  auditLogs                AuditLog[]
+
+  @@index([role, status])
+}
+
+model Branch {
+  id        String       @id @default(cuid()) @db.VarChar(191)
+  name      String       @db.VarChar(150)
+  slug      String       @unique @db.VarChar(150)
+  address   String       @db.Text
+  phone     String?      @db.VarChar(30)
+  timezone  String       @default("Asia/Bangkok") @db.VarChar(64)
+  status    BranchStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @db.DateTime(3)
+  updatedAt DateTime     @updatedAt @db.DateTime(3)
+
+  staffAssignments   StaffBranch[]
+  courts             Court[]
+  operatingHours     BranchOperatingHour[]
+  unavailablePeriods BranchUnavailablePeriod[]
+
+  @@index([status])
+}
+
+model StaffBranch {
+  staffId    String   @db.VarChar(191)
+  branchId   String   @db.VarChar(191)
+  assignedAt DateTime @default(now()) @db.DateTime(3)
+
+  staff  User   @relation("StaffBranchStaff", fields: [staffId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([staffId, branchId])
+  @@index([branchId])
+}
+
+model SportType {
+  id          String   @id @default(cuid()) @db.VarChar(191)
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.Text
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  courts Court[]
+}
+
+model Court {
+  id           String      @id @default(cuid()) @db.VarChar(191)
+  branchId     String      @db.VarChar(191)
+  sportTypeId  String      @db.VarChar(191)
+  name         String      @db.VarChar(100)
+  description  String?     @db.Text
+  pricePerHour Decimal     @db.Decimal(10, 2)
+  slotMinutes  Int         @default(60) @db.UnsignedSmallInt
+  status       CourtStatus @default(ACTIVE)
+  createdAt    DateTime    @default(now()) @db.DateTime(3)
+  updatedAt    DateTime    @updatedAt @db.DateTime(3)
+
+  branch             Branch                   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sportType          SportType                @relation(fields: [sportTypeId], references: [id], onDelete: Restrict)
+  unavailablePeriods CourtUnavailablePeriod[]
+  bookings           Booking[]
+
+  @@unique([branchId, name])
+  @@index([sportTypeId])
+  @@index([branchId, status])
+}
+
+model BranchOperatingHour {
+  id        String    @id @default(cuid()) @db.VarChar(191)
+  branchId  String    @db.VarChar(191)
+  dayOfWeek DayOfWeek
+  /// Both values are null when the branch is closed for the entire day.
+  opensAt   DateTime? @db.Time(0)
+  closesAt  DateTime? @db.Time(0)
+  createdAt DateTime  @default(now()) @db.DateTime(3)
+  updatedAt DateTime  @updatedAt @db.DateTime(3)
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, dayOfWeek])
+}
+
+model BranchUnavailablePeriod {
+  id          String   @id @default(cuid()) @db.VarChar(191)
+  branchId    String   @db.VarChar(191)
+  startAt     DateTime @db.DateTime(3)
+  endAt       DateTime @db.DateTime(3)
+  reason      String   @db.VarChar(255)
+  createdById String?  @db.VarChar(191)
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  createdBy User?  @relation("BranchUnavailableCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([branchId, startAt, endAt])
+  @@index([createdById])
+}
+
+model CourtUnavailablePeriod {
+  id          String   @id @default(cuid()) @db.VarChar(191)
+  courtId     String   @db.VarChar(191)
+  startAt     DateTime @db.DateTime(3)
+  endAt       DateTime @db.DateTime(3)
+  reason      String   @db.VarChar(255)
+  createdById String?  @db.VarChar(191)
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  court     Court @relation(fields: [courtId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("CourtUnavailableCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([courtId, startAt, endAt])
+  @@index([createdById])
+}
+
+model Booking {
+  id            String        @id @default(cuid()) @db.VarChar(191)
+  reference     String        @unique @db.VarChar(40)
+  userId        String        @db.VarChar(191)
+  courtId       String        @db.VarChar(191)
+  startAt       DateTime      @db.DateTime(3)
+  endAt         DateTime      @db.DateTime(3)
+  pricePerHour  Decimal       @db.Decimal(10, 2)
+  totalAmount   Decimal       @db.Decimal(10, 2)
+  currency      String        @default("THB") @db.Char(3)
+  status        BookingStatus @default(PENDING_PAYMENT)
+  expiresAt     DateTime?     @db.DateTime(3)
+  checkInToken  String?       @unique @db.VarChar(191)
+  checkedInAt   DateTime?     @db.DateTime(3)
+  checkedInById String?       @db.VarChar(191)
+  cancelledAt   DateTime?     @db.DateTime(3)
+  createdAt     DateTime      @default(now()) @db.DateTime(3)
+  updatedAt     DateTime      @updatedAt @db.DateTime(3)
+
+  customer      User                   @relation("CustomerBookings", fields: [userId], references: [id], onDelete: Restrict)
+  court         Court                  @relation(fields: [courtId], references: [id], onDelete: Restrict)
+  checkedInBy   User?                  @relation("BookingCheckInStaff", fields: [checkedInById], references: [id], onDelete: SetNull)
+  slots         BookingSlot[]
+  payments      Payment[]
+  statusHistory BookingStatusHistory[]
+  review        Review?
+
+  /// Enables BookingSlot to enforce that every slot uses this booking's court.
+  @@unique([id, courtId])
+  @@index([userId, status])
+  @@index([courtId, startAt, endAt])
+  @@index([status, expiresAt])
+  @@index([checkedInById])
+}
+
+model BookingSlot {
+  id        String   @id @default(cuid()) @db.VarChar(191)
+  bookingId String   @db.VarChar(191)
+  courtId   String   @db.VarChar(191)
+  slotStart DateTime @db.DateTime(3)
+  slotEnd   DateTime @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+
+  /// Composite relation prevents courtId from differing from Booking.courtId.
+  booking Booking @relation(fields: [bookingId, courtId], references: [id, courtId], onDelete: Cascade)
+
+  @@unique([courtId, slotStart])
+  @@index([bookingId, courtId])
+  @@index([courtId, slotEnd])
+}
+
+model Payment {
+  id                   String        @id @default(cuid()) @db.VarChar(191)
+  bookingId            String        @db.VarChar(191)
+  gateway              String        @db.VarChar(50)
+  gatewayTransactionId String?       @db.VarChar(191)
+  amount               Decimal       @db.Decimal(10, 2)
+  currency             String        @default("THB") @db.Char(3)
+  status               PaymentStatus @default(PENDING)
+  paidAt               DateTime?     @db.DateTime(3)
+  createdAt            DateTime      @default(now()) @db.DateTime(3)
+  updatedAt            DateTime      @updatedAt @db.DateTime(3)
+
+  booking     Booking             @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  webhookLogs PaymentWebhookLog[]
+  refunds     Refund[]
+
+  @@unique([gateway, gatewayTransactionId])
+  @@index([bookingId, status])
+}
+
+model PaymentWebhookLog {
+  id                String    @id @default(cuid()) @db.VarChar(191)
+  paymentId         String?   @db.VarChar(191)
+  gateway           String    @db.VarChar(50)
+  eventId           String    @db.VarChar(191)
+  eventType         String    @db.VarChar(100)
+  payload           Json
+  signatureVerified Boolean   @default(false)
+  processedAt       DateTime? @db.DateTime(3)
+  errorMessage      String?   @db.Text
+  createdAt         DateTime  @default(now()) @db.DateTime(3)
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([gateway, eventId])
+  @@index([paymentId])
+  @@index([processedAt])
+}
+
+model Refund {
+  id              String           @id @default(cuid()) @db.VarChar(191)
+  paymentId       String           @db.VarChar(191)
+  amount          Decimal          @db.Decimal(10, 2)
+  currency        String           @default("THB") @db.Char(3)
+  reasonCode      RefundReasonCode
+  status          RefundStatus     @default(REQUESTED)
+  gatewayRefundId String?          @unique @db.VarChar(191)
+  note            String?          @db.Text
+  requestedById   String?          @db.VarChar(191)
+  approvedById    String?          @db.VarChar(191)
+  processedAt     DateTime?        @db.DateTime(3)
+  createdAt       DateTime         @default(now()) @db.DateTime(3)
+  updatedAt       DateTime         @updatedAt @db.DateTime(3)
+
+  /// The booking is available through payment.booking; no duplicate bookingId is stored here.
+  payment     Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  requestedBy User?   @relation("RefundRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  approvedBy  User?   @relation("RefundApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@index([paymentId, status])
+  @@index([requestedById])
+  @@index([approvedById])
+}
+
+model BookingStatusHistory {
+  id          String         @id @default(cuid()) @db.VarChar(191)
+  bookingId   String         @db.VarChar(191)
+  oldStatus   BookingStatus?
+  newStatus   BookingStatus
+  changedById String?        @db.VarChar(191)
+  note        String?        @db.Text
+  createdAt   DateTime       @default(now()) @db.DateTime(3)
+
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  changedBy User?   @relation("BookingStatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([bookingId, createdAt])
+  @@index([changedById])
+}
+
+model Review {
+  id           String       @id @default(cuid()) @db.VarChar(191)
+  bookingId    String       @unique @db.VarChar(191)
+  rating       Int          @db.UnsignedTinyInt
+  comment      String?      @db.Text
+  status       ReviewStatus @default(VISIBLE)
+  hiddenReason String?      @db.Text
+  hiddenAt     DateTime?    @db.DateTime(3)
+  hiddenById   String?      @db.VarChar(191)
+  createdAt    DateTime     @default(now()) @db.DateTime(3)
+  updatedAt    DateTime     @updatedAt @db.DateTime(3)
+
+  /// The review author is always booking.customer; no duplicate userId is stored here.
+  booking  Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  hiddenBy User?   @relation("ReviewModerator", fields: [hiddenById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([hiddenById])
+}
+
+model Notification {
+  id        String              @id @default(cuid()) @db.VarChar(191)
+  userId    String              @db.VarChar(191)
+  channel   NotificationChannel
+  type      String              @db.VarChar(100)
+  title     String              @db.VarChar(191)
+  message   String              @db.Text
+  status    NotificationStatus  @default(QUEUED)
+  data      Json?
+  sentAt    DateTime?           @db.DateTime(3)
+  readAt    DateTime?           @db.DateTime(3)
+  createdAt DateTime            @default(now()) @db.DateTime(3)
+  updatedAt DateTime            @updatedAt @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@index([status, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid()) @db.VarChar(191)
+  userId     String?  @db.VarChar(191)
+  action     String   @db.VarChar(100)
+  entityType String   @db.VarChar(100)
+  entityId   String   @db.VarChar(191)
+  oldValues  Json?
+  newValues  Json?
+  ipAddress  String?  @db.VarChar(45)
+  userAgent  String?  @db.Text
+  createdAt  DateTime @default(now()) @db.DateTime(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([entityType, entityId, createdAt])
+  @@index([action, createdAt])
+}
